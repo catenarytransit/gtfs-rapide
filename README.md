@@ -2,6 +2,8 @@
 
 The [General Transit Feed Specification](https://gtfs.org/) (GTFS) is a commonly used model to represent public transit data.
 
+This repo is a fork of https://github.com/rust-transit/gtfs-structure but with changes to how it reads to reduce RSS usage.
+
 This crates brings [serde](https://serde.rs) structures of this model and helpers to read GTFS archives.
 
 ## Using

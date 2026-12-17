@@ -1,4 +1,4 @@
-use crate::{Error, RawGtfs, objects::*};
+use crate::{Error, GtfsReader, RawGtfs, objects::*};
 use jiff::civil::Date;
 use std::collections::{HashMap, HashSet};
 use std::convert::TryFrom;
@@ -13,9 +13,9 @@ use web_time::{Duration, Instant};
 ///
 /// This is probably the entry point you want to use:
 /// ```
-/// let gtfs = gtfs_structures::Gtfs::new("fixtures/zips/gtfs.zip")?;
+/// let gtfs = gtfs_rapide::Gtfs::new("fixtures/zips/gtfs.zip")?;
 /// assert_eq!(gtfs.stops.len(), 5);
-/// # Ok::<(), gtfs_structures::error::Error>(())
+/// # Ok::<(), gtfs_rapide::error::Error>(())
 /// ```
 ///
 /// The [StopTime] are accessible from the [Trip]
@@ -122,7 +122,7 @@ impl Gtfs {
     /// See also [Gtfs::from_url] and [Gtfs::from_path] if you don’t want the library to guess
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new(gtfs: &str) -> Result<Gtfs, Error> {
-        RawGtfs::new(gtfs).and_then(Gtfs::try_from)
+        GtfsReader::default().read(gtfs)
     }
 
     /// Reads the GTFS from a local zip archive or local directory
@@ -130,7 +130,7 @@ impl Gtfs {
     where
         P: AsRef<std::path::Path>,
     {
-        RawGtfs::from_path(path).and_then(Gtfs::try_from)
+        GtfsReader::default().read_from_path(path)
     }
 
     /// Reads the GTFS from a remote url
@@ -138,7 +138,7 @@ impl Gtfs {
     /// The library must be built with the read-url feature. Not available on WASM targets.
     #[cfg(all(feature = "read-url", not(target_arch = "wasm32")))]
     pub fn from_url<U: reqwest::IntoUrl>(url: U) -> Result<Gtfs, Error> {
-        RawGtfs::from_url(url).and_then(Gtfs::try_from)
+        GtfsReader::default().read_from_url(url)
     }
 
     /// Asynchronously reads the GTFS from a remote url
@@ -146,14 +146,14 @@ impl Gtfs {
     /// The library must be built with the read-url feature
     #[cfg(feature = "read-url")]
     pub async fn from_url_async<U: reqwest::IntoUrl>(url: U) -> Result<Gtfs, Error> {
-        RawGtfs::from_url_async(url).await.and_then(Gtfs::try_from)
+        GtfsReader::default().read_from_url_async(url).await
     }
 
     /// Reads for any object implementing [std::io::Read] and [std::io::Seek]
     ///
     /// Mostly an internal function that abstracts reading from an url or local file
     pub fn from_reader<T: std::io::Read + std::io::Seek>(reader: T) -> Result<Gtfs, Error> {
-        RawGtfs::from_reader(reader).and_then(Gtfs::try_from)
+        GtfsReader::default().read_from_reader(reader)
     }
 
     /// For a given a `service_id` and a starting date returns all the following day offset the vehicle runs

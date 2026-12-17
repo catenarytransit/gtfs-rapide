@@ -1,4 +1,4 @@
-use gtfs_structures::Gtfs;
+use gtfs_rapide::Gtfs;
 
 /// prints some stats about the GTFS given as a cli argument
 fn main() {

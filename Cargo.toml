@@ -1,5 +1,5 @@
 [package]
-description = "Read GTFS (public transit timetables) files"
+description = "Read GTFS (public transit timetables) files with less memory usage"
 name = "gtfs-rapide"
 version = "0.0.1"
 authors = [
@@ -20,7 +20,7 @@ bytes = "1"
 csv = "1.4"
 serde = { version = "1.0", features = ["rc"] }
 serde_derive = "1.0"
-jiff = { version = "1.0", default-features = false, features = ["std"]}
+jiff = { version = "1.1", default-features = false, features = ["std"]}
 sha2 = "0.11"
 digest-io = "0.1.0"
 base16ct = { version = "1.0", features = ["alloc"] }

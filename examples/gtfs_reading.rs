@@ -1,4 +1,4 @@
-use gtfs_structures::Gtfs;
+use gtfs_rapide::Gtfs;
 
 fn main() {
     /* Gtfs::new will try to guess if you provide a path, a local zip file or a remote zip file.

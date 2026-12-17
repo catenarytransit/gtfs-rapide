@@ -2,7 +2,7 @@ fn main() {
     /* Gtfs::new will try to guess if you provide a path, a local zip file or a remote zip file.
        You can also use Gtfs::from_path, Gtfs::from_url
     */
-    let gtfs = gtfs_structures::GtfsReader::default()
+    let gtfs = gtfs_rapide::GtfsReader::default()
         .read_stop_times(false)
         .read("fixtures/basic")
         .expect("impossible to read gtfs");

@@ -1,3 +1,5 @@
+mod streaming;
+
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -12,24 +14,24 @@ use web_time::Instant;
 /// Allows to parameterize how the parsing library behaves
 ///
 /// ```
-///let gtfs = gtfs_structures::GtfsReader::default()
+///let gtfs = gtfs_rapide::GtfsReader::default()
 ///    .read_stop_times(false) // Won’t read the stop times to save time and memory
 ///    .read_shapes(false) // Won’t read shapes to save time and memory
 ///    .unkown_enum_as_default(false) // Won’t convert unknown enumerations into default (e.g. LocationType=42 considered as a stop point)
 ///    .read("fixtures/zips/gtfs.zip")?;
 ///assert_eq!(0, gtfs.trips.get("trip1").unwrap().stop_times.len());
-/// # Ok::<(), gtfs_structures::error::Error>(())
+/// # Ok::<(), gtfs_rapide::error::Error>(())
 ///```
 ///
 /// You can also get a [RawGtfs] by doing
 /// ```
-///let gtfs = gtfs_structures::GtfsReader::default()
+///let gtfs = gtfs_rapide::GtfsReader::default()
 ///    .read_stop_times(false)
 ///    .raw()
 ///    .read("fixtures/zips/gtfs.zip")?;
 ///assert_eq!(1, gtfs.trips?.len());
 ///assert_eq!(0, gtfs.stop_times?.len());
-/// # Ok::<(), gtfs_structures::error::Error>(())
+/// # Ok::<(), gtfs_rapide::error::Error>(())
 ///```
 pub struct GtfsReader {
     /// [crate::objects::StopTime] are very large and not always needed. This allows to skip reading them
@@ -99,7 +101,11 @@ impl GtfsReader {
     /// See also [Gtfs::from_url] and [Gtfs::from_path] if you don’t want the library to guess
     #[cfg(not(target_arch = "wasm32"))]
     pub fn read(self, gtfs: &str) -> Result<Gtfs, Error> {
-        self.raw().read(gtfs).and_then(Gtfs::try_from)
+        #[cfg(feature = "read-url")]
+        if gtfs.starts_with("http") {
+            return self.read_from_url(gtfs);
+        }
+        self.read_from_path(gtfs)
     }
 
     /// Reads the raw GTFS from a local zip archive or local directory
@@ -107,7 +113,67 @@ impl GtfsReader {
     where
         P: AsRef<Path>,
     {
-        self.raw().read_from_path(path).and_then(Gtfs::try_from)
+        let path = path.as_ref();
+        if path.is_file() {
+            return self.read_from_reader(File::open(path)?);
+        }
+        if !path.is_dir() {
+            return Err(Error::NotFileNorDirectory(format!("{}", path.display())));
+        }
+
+        let (metadata, streams) = self.split();
+        let mut gtfs = Gtfs::try_from(metadata.read_from_directory(path)?)?;
+        let start = Instant::now();
+        for name in streams.enabled_files() {
+            let file = path.join(name);
+            if !file.try_exists()? {
+                if name == "shapes.txt" {
+                    continue;
+                }
+                return Err(Error::MissingFile(name.to_owned()));
+            }
+            let reader = File::open(file).map_err(|e| Error::NamedFileIO {
+                file_name: name.to_owned(),
+                source: Box::new(e),
+            })?;
+            streams.stream_file(&mut gtfs, name, reader)?;
+        }
+        gtfs.read_duration += start.elapsed();
+        Ok(gtfs)
+    }
+
+    // Keep the existing metadata conversion and postpone only the two large tables.
+    fn split(self) -> (RawGtfsReader, RawGtfsReader) {
+        let metadata = GtfsReader {
+            read_stop_times: false,
+            read_shapes: false,
+            ..self
+        };
+        (metadata.raw(), self.raw())
+    }
+
+    /// Read a seekable ZIP archive, streaming stop times and shapes into the result.
+    pub fn read_from_reader<T: Read + std::io::Seek>(self, reader: T) -> Result<Gtfs, Error> {
+        let (metadata, streams) = self.split();
+        metadata.with_archive(reader, |raw, archive, mapping| {
+            let mut gtfs = Gtfs::try_from(raw)?;
+            let start = Instant::now();
+            for name in streams.enabled_files() {
+                let Some(&index) = mapping.get(&name) else {
+                    if name == "shapes.txt" {
+                        continue;
+                    }
+                    return Err(Error::MissingFile(name.to_owned()));
+                };
+                let file = archive.by_index(index).map_err(|e| Error::NamedFileIO {
+                    file_name: name.to_owned(),
+                    source: Box::new(e),
+                })?;
+                streams.stream_file(&mut gtfs, name, file)?;
+            }
+            gtfs.read_duration += start.elapsed();
+            Ok(gtfs)
+        })
     }
 
     /// Reads the GTFS from a remote url
@@ -115,7 +181,9 @@ impl GtfsReader {
     /// The library must be built with the read-url feature. Not available on WASM targets.
     #[cfg(all(feature = "read-url", not(target_arch = "wasm32")))]
     pub fn read_from_url<U: reqwest::IntoUrl>(self, url: U) -> Result<Gtfs, Error> {
-        self.raw().read_from_url(url).and_then(Gtfs::try_from)
+        let mut body = Vec::new();
+        reqwest::blocking::get(url)?.read_to_end(&mut body)?;
+        self.read_from_reader(std::io::Cursor::new(body))
     }
 
     /// Asynchronously reads the GTFS from a remote url
@@ -123,22 +191,20 @@ impl GtfsReader {
     /// The library must be built with the read-url feature
     #[cfg(feature = "read-url")]
     pub async fn read_from_url_async<U: reqwest::IntoUrl>(self, url: U) -> Result<Gtfs, Error> {
-        self.raw()
-            .read_from_url_async(url)
-            .await
-            .and_then(Gtfs::try_from)
+        let body = reqwest::get(url).await?.bytes().await?;
+        self.read_from_reader(std::io::Cursor::new(body))
     }
 
     /// Read the Gtfs as a [RawGtfs].
     ///
     /// ```
-    ///let gtfs = gtfs_structures::GtfsReader::default()
+    ///let gtfs = gtfs_rapide::GtfsReader::default()
     ///    .read_stop_times(false)
     ///    .raw()
     ///    .read("fixtures/zips/gtfs.zip")?;
     ///assert_eq!(1, gtfs.trips?.len());
     ///assert_eq!(0, gtfs.stop_times?.len());
-    /// # Ok::<(), gtfs_structures::error::Error>(())
+    /// # Ok::<(), gtfs_rapide::error::Error>(())
     ///```
     pub fn raw(self) -> RawGtfsReader {
         RawGtfsReader { reader: self }
@@ -180,7 +246,11 @@ impl RawGtfsReader {
                 Ok(Vec::new())
             },
             agencies: self.read_objs_from_path(p.join("agency.txt")),
-            shapes: self.read_objs_from_optional_path(p, "shapes.txt"),
+            shapes: if self.reader.read_shapes {
+                self.read_objs_from_optional_path(p, "shapes.txt")
+            } else {
+                Some(Ok(Vec::new()))
+            },
             fare_attributes: self.read_objs_from_optional_path(p, "fare_attributes.txt"),
             fare_rules: self.read_objs_from_optional_path(p, "fare_rules.txt"),
             fare_products: self.read_objs_from_optional_path(p, "fare_products.txt"),
@@ -258,6 +328,18 @@ impl RawGtfsReader {
         &self,
         reader: T,
     ) -> Result<RawGtfs, Error> {
+        self.with_archive(reader, |raw, _, _| Ok(raw))
+    }
+
+    fn with_archive<T: Read + std::io::Seek, R>(
+        &self,
+        reader: T,
+        finish: impl FnOnce(
+            RawGtfs,
+            &mut zip::ZipArchive<std::io::BufReader<T>>,
+            &HashMap<&&str, usize>,
+        ) -> Result<R, Error>,
+    ) -> Result<R, Error> {
         let start_of_read_instant = Instant::now();
         let hasher = Sha256::new();
         let mut buf_reader = std::io::BufReader::new(reader);
@@ -372,14 +454,28 @@ impl RawGtfsReader {
         if self.reader.unkown_enum_as_default {
             result.unknown_to_default();
         }
-        Ok(result)
+        finish(result, &mut archive, &file_mapping)
     }
 
-    fn read_objs<T, O>(&self, mut reader: T, file_name: &str) -> Result<Vec<O>, Error>
+    fn read_objs<T, O>(&self, reader: T, file_name: &str) -> Result<Vec<O>, Error>
     where
         for<'de> O: Deserialize<'de>,
         T: std::io::Read,
     {
+        let mut objs = Vec::new();
+        self.for_each_record(reader, file_name, |record, headers| {
+            objs.push(decode(record, headers, file_name)?);
+            Ok(())
+        })?;
+        Ok(objs)
+    }
+
+    fn for_each_record(
+        &self,
+        mut reader: impl Read,
+        file_name: &str,
+        mut visit: impl FnMut(&csv::StringRecord, &csv::StringRecord) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let mut bom = [0; 3];
         reader
             .read_exact(&mut bom)
@@ -417,7 +513,6 @@ impl RawGtfsReader {
 
         // Pre-allocate a StringRecord for performance reasons
         let mut rec = csv::StringRecord::new();
-        let mut objs = Vec::new();
 
         // Read each record into the pre-allocated StringRecord one at a time
         while reader.read_record(&mut rec).map_err(|e| Error::CSVError {
@@ -425,19 +520,9 @@ impl RawGtfsReader {
             source: e,
             line_in_error: None,
         })? {
-            let obj = rec
-                .deserialize(Some(&headers))
-                .map_err(|e| Error::CSVError {
-                    file_name: file_name.to_owned(),
-                    source: e,
-                    line_in_error: Some(crate::error::LineError {
-                        headers: headers.into_iter().map(String::from).collect(),
-                        values: rec.into_iter().map(String::from).collect(),
-                    }),
-                })?;
-            objs.push(obj);
+            visit(&rec, &headers)?;
         }
-        Ok(objs)
+        Ok(())
     }
 
     fn read_objs_from_path<O>(&self, path: std::path::PathBuf) -> Result<Vec<O>, Error>
@@ -508,4 +593,21 @@ impl RawGtfsReader {
             )
         })
     }
+}
+
+fn decode<'a, T: Deserialize<'a>>(
+    record: &'a csv::StringRecord,
+    headers: &'a csv::StringRecord,
+    name: &str,
+) -> Result<T, Error> {
+    record
+        .deserialize(Some(headers))
+        .map_err(|e| Error::CSVError {
+            file_name: name.to_owned(),
+            source: e,
+            line_in_error: Some(crate::error::LineError {
+                headers: headers.iter().map(String::from).collect(),
+                values: record.iter().map(String::from).collect(),
+            }),
+        })
 }

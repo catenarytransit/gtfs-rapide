@@ -1,12 +1,13 @@
 [package]
 description = "Read GTFS (public transit timetables) files"
-name = "gtfs-structures"
-version = "0.52.0"
+name = "gtfs-rapide"
+version = "0.0.1"
 authors = [
     "Tristram Gräbener <tristramg@gmail.com>",
     "Antoine Desbordes <antoine.desbordes@gmail.com>",
+    "Kyler Chin <kyler@catenarymaps.org>"
 ]
-repository = "https://github.com/rust-transit/gtfs-structure"
+repository = "https://github.com/catenarytransit/gtfs-rapide/"
 license = "MIT"
 edition = "2024"
 

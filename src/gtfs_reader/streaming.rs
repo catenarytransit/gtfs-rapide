@@ -31,7 +31,7 @@ struct StopRow<'a> {
     timepoint: TimepointType,
     // Validate this extension even though StopTime doesn't retain it.
     #[serde(default, rename = "ticketing_type")]
-    _ticketing_type: TicketingType,
+    _ticketing_type: Option<TicketingType>,
 }
 
 impl RawGtfsReader {
@@ -183,6 +183,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn streams_via_rail_stop_with_empty_ticketing_type() {
+        let mut gtfs = GtfsReader::default()
+            .read_stop_times(false)
+            .read_from_path("fixtures/basic")
+            .unwrap();
+        gtfs.trips.insert("499".into(), gtfs.trips["trip1"].clone());
+        gtfs.stops.insert("119".into(), gtfs.stops["stop2"].clone());
+
+        let times = "trip_id,arrival_time,departure_time,stop_id,stop_sequence,stop_headsign,\
+                     pickup_type,drop_off_type,shape_dist_traveled,timepoint,ticketing_type\n\
+                     499,17:40:00,17:40:00,119,1,,,,,1,";
+        GtfsReader::default()
+            .raw()
+            .stream_file(&mut gtfs, "stop_times.txt", times.as_bytes())
+            .unwrap();
+
+        let stops = &gtfs.trips["499"].stop_times;
+        assert_eq!(stops.len(), 1);
+        assert_eq!(stops[0].stop_sequence, 1);
+        assert_eq!(stops[0].arrival_time, Some(63_600));
     }
 
     #[test]

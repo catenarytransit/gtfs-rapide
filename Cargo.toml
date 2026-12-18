@@ -1,7 +1,7 @@
 [package]
 description = "Read GTFS (public transit timetables) files with less memory usage"
 name = "gtfs-rapide"
-version = "0.0.1"
+version = "0.0.2"
 authors = [
     "Tristram Gräbener <tristramg@gmail.com>",
     "Antoine Desbordes <antoine.desbordes@gmail.com>",

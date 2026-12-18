@@ -159,6 +159,31 @@ mod tests {
     use crate::{Gtfs, GtfsReader, RawGtfs};
 
     #[test]
+    fn directory_metadata_read_skips_malformed_shapes() {
+        let dir = tempfile::tempdir().unwrap();
+        for entry in std::fs::read_dir("fixtures/basic").unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().is_file() {
+                std::fs::copy(entry.path(), dir.path().join(entry.file_name())).unwrap();
+            }
+        }
+        std::fs::write(
+            dir.path().join("shapes.txt"),
+            "shape_id,shape_pt_sequence,shape_pt_lat,shape_pt_lon\nA,1,invalid,2\n",
+        )
+        .unwrap();
+
+        let reader = || GtfsReader::default().read_stop_times(false);
+        assert!(reader().read_from_path(dir.path()).is_err());
+        let metadata = || reader().read_shapes(false);
+        let raw = metadata().raw().read_from_path(dir.path()).unwrap();
+        assert!(raw.shapes.unwrap().unwrap().is_empty());
+        let gtfs = metadata().read_from_path(dir.path()).unwrap();
+        assert!(gtfs.shapes.is_empty());
+        assert!(gtfs.trips["trip1"].stop_times.is_empty());
+    }
+
+    #[test]
     fn matches_raw_conversion() {
         for path in [
             "fixtures/basic",

@@ -34,3 +34,4 @@ derive_more = { version = "2.1", features = ["try_from"] }
 
 [dev-dependencies]
 serde_json = "1.0"
+tempfile = "3"
